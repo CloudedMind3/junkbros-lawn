@@ -1,8 +1,9 @@
 /**
  * Junk Bros Lawn Care FL: Google Apps Script backend.
  * Script properties needed: OWNER_KEY and CREW_KEY (two different long strings).
- * The crew key sees the route and can mark mows and rain moves. It never receives
- * prices, payments or expenses. Every change is copied to a Log tab.
+ * Optional MANAGER_KEY: add and edit clients and mark mows.
+ * CREW_KEY: route, mows and rain moves only.
+ * Neither one ever receives prices, payments or expenses. Every change is copied to a Log tab.
  */
 var TABS = {
   Clients: ['id', 'name', 'address', 'price', 'every', 'nextDate', 'movedTo', 'notes', 'active', 'updatedAt'],
@@ -21,7 +22,9 @@ function doPost(e) {
     var props = PropertiesService.getScriptProperties();
     var owner = props.getProperty('OWNER_KEY'), crew = props.getProperty('CREW_KEY');
     if (!owner || !crew || owner === crew) return json_({ ok: false, error: 'Set two different keys, OWNER_KEY and CREW_KEY, in Script properties.' });
-    var role = body.key === owner ? 'owner' : body.key === crew ? 'crew' : '';
+    var manager = props.getProperty('MANAGER_KEY');
+    if (manager && (manager === owner || manager === crew)) return json_({ ok: false, error: 'MANAGER_KEY must be different from the other keys.' });
+    var role = body.key === owner ? 'owner' : manager && body.key === manager ? 'manager' : body.key === crew ? 'crew' : '';
     if (!role) return json_({ ok: false, error: 'unauthorized' });
     var refused = 0;
     if (body.action === 'apply') {
@@ -31,7 +34,8 @@ function doPost(e) {
     }
     var boss = role === 'owner';
     var clients = read_('Clients');
-    if (!boss) clients = clients.filter(function (c) { return c.active !== 'no'; }).map(function (c) { c.price = 0; return c; });
+    if (role === 'crew') clients = clients.filter(function (c) { return c.active !== 'no'; });
+    if (!boss) clients.forEach(function (c) { c.price = 0; });
     return json_({ ok: true, role: role, refused: refused, clients: clients, visits: read_('Visits'),
       payments: boss ? read_('Payments') : [], expenses: boss ? read_('Expenses') : [] });
   } catch (err) {
@@ -84,7 +88,8 @@ function visit_(v, role) {
 function apply_(op, role) {
   if (op.op === 'visit') return visit_(op.row, role);
   var tab = op.tab;
-  if (role !== 'owner' || !TABS[tab] || tab === 'Log') return false;
+  var managing = role === 'manager' && tab === 'Clients' && op.op === 'upsert';
+  if ((role !== 'owner' && !managing) || !TABS[tab] || tab === 'Log') return false;
   var id = String(op.op === 'delete' ? op.id || '' : (op.row && op.row.id) || '');
   if (!id) return false;
   var old = find1_(tab, id);
@@ -93,10 +98,11 @@ function apply_(op, role) {
   } else if (op.op === 'upsert') {
     var row = {};
     TABS[tab].forEach(function (h) { row[h] = op.row[h]; });
+    if (managing) row.price = old ? old.price : 0; // only the owner sets prices
     row.updatedAt = Date.now();
     write_(tab, row);
   } else return false;
-  log_(role, op.op, tab, id, op.op === 'delete' ? old || {} : op.row);
+  log_(role, op.op, tab, id, op.op === 'delete' ? old || {} : row);
   return true;
 }
 

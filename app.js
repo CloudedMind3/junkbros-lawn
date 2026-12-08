@@ -15,7 +15,7 @@
   function save() { try { localStorage.setItem(K, JSON.stringify(S)); } catch (e) { banner('This browser is not letting the app save on this phone.'); } }
   function banner(t) { $('#banner').textContent = t || ''; $('#banner').hidden = !t; }
   function status(t, kind) { $('#sync').textContent = t; $('#sync').className = 'sync ' + (kind || ''); }
-  function owner() { return S.role !== 'crew'; }
+  function owner() { return S.role !== 'crew' && S.role !== 'manager'; }
   function addDays(d, days) { var p = String(d).split('-'); return new Date(Date.UTC(+p[0], p[1] - 1, +p[2] + days)).toISOString().slice(0, 10); }
   function nice(d) { if (!d) return ''; var p = d.split('-'); return new Date(+p[0], p[1] - 1, +p[2]).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); }
   function due(c) { return c.movedTo || c.nextDate; }
@@ -140,7 +140,7 @@
 
   function clientFields(c) {
     return el('div', {}, field('Name', 'name', 'text', c.name, true), field('Address', 'address', 'text', c.address),
-      el('div', { className: 'grid' }, field('Price per month', 'price', 'number', c.price, true),
+      el('div', { className: 'grid' }, owner() ? field('Price per month', 'price', 'number', c.price, true) : el('span', { hidden: true }),
         select('How often', 'every', [['1', 'Every week'], ['13', '1st & 3rd week'], ['2', 'Every 2 weeks']], c.every),
         field('Next mow', 'nextDate', 'date', c.nextDate, true),
         select('Status', 'active', [['yes', 'Active'], ['no', 'Paused']], c.active)),
@@ -152,7 +152,7 @@
     else out.push(el('div', { className: 'row' }, button('+ Add client', show('client', 'new'), 'p')), el('h2', { textContent: 'Clients' }));
     S.clients.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (c) {
       var mows = S.visits.filter(function (v) { return v.clientId === c.id && v.result === 'mowed' && v.date.indexOf(month()) === 0; }).length;
-      var box = el('div', { className: 'card' }, head(c.name, money(n(c.price)) + '/mo'),
+      var box = el('div', { className: 'card' }, !owner() ? head(c.name, c.active === 'no' ? 'Paused' : 'Active') : n(c.price) ? head(c.name, money(n(c.price)) + '/mo') : head(c.name, 'Set price', 'bad'),
         el('div', { className: 'mut', textContent: (c.active === 'no' ? 'Paused' : (n(c.every) === 13 ? '1st & 3rd week' : n(c.every) === 2 ? 'Every 2 weeks' : 'Every week') + ' · next ' + nice(due(c))) + ' · ' + mows + ' mowed this month' }));
       if (is('client', c.id)) box.append(form(clientFields(c), 'Save changes', function (d) {
         var cur = client(c.id) || c;
@@ -196,9 +196,10 @@
   }
 
   function render() {
-    if (!owner()) view = 'route';
-    $('#nav').hidden = !owner();
-    $('#nav').replaceChildren.apply($('#nav'), [['route', 'Route'], ['clients', 'Clients'], ['money', 'Money']].map(function (t) {
+    var crew = S.role === 'crew';
+    if (crew || (view === 'money' && !owner())) view = 'route';
+    $('#nav').hidden = crew;
+    $('#nav').replaceChildren.apply($('#nav'), [['route', 'Route'], ['clients', 'Clients']].concat(owner() ? [['money', 'Money']] : []).map(function (t) {
       return button(t[1], function () { view = t[0]; open = null; render(); }, t[0] === view ? 'p' : '');
     }));
     var v = view === 'clients' ? clientsView() : view === 'money' ? moneyView() : routeView();
