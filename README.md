@@ -15,3 +15,7 @@ The crew key shows only the route. The manager key adds the client list. Only th
 ## Updating
 
 `Code.gs` changes: paste it in, then Deploy > Manage deployments > Edit > New version (same URL).
+
+## Drive inbox
+
+Keep a folder named `JB Lawn Inbox` at the top of My Drive. Run `setupInbox` once in the Apps Script editor to approve Drive access. Do not share the folder.

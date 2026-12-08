@@ -26,6 +26,7 @@ function doPost(e) {
     if (manager && (manager === owner || manager === crew)) return json_({ ok: false, error: 'MANAGER_KEY must be different from the other keys.' });
     var role = body.key === owner ? 'owner' : manager && body.key === manager ? 'manager' : body.key === crew ? 'crew' : '';
     if (!role) return json_({ ok: false, error: 'unauthorized' });
+    try { importInbox_(); } catch (x) { console.warn('Inbox skipped: ' + x); }
     var refused = 0;
     if (body.action === 'apply') {
       (body.ops || []).forEach(function (op) { if (!apply_(op, role)) refused++; });
@@ -156,4 +157,51 @@ function read_(tab) {
     });
     return o;
   });
+}
+
+/*
+ * Drive inbox: files named lawn-*.json in the "JB Lawn Inbox" folder (top level of
+ * My Drive) are imported the next time the app syncs, then moved to the trash.
+ * It can only add or update clients, payments and expenses. It never deletes rows.
+ */
+var INBOX = 'JB Lawn Inbox';
+
+// Run this once from the editor to approve the Drive permission.
+function setupInbox() { importInbox_(); }
+
+function importInbox_() {
+  var folders = DriveApp.getRootFolder().getFoldersByName(INBOX);
+  if (!folders.hasNext()) return;
+  var folder = folders.next(), boss = folder.getOwner().getEmail(), files = folder.getFiles();
+  while (files.hasNext()) {
+    var f = files.next(), name = f.getName();
+    if (!/^lawn-.*\.json$/.test(name) || f.getOwner().getEmail() !== boss) continue;
+    try {
+      JSON.parse(f.getBlob().getDataAsString()).ops.forEach(inboxOp_);
+      f.setTrashed(true);
+    } catch (err) {
+      f.setName('error-' + name);
+      log_('inbox', 'error', 'Log', name, { error: String(err) });
+    }
+  }
+}
+
+function inboxOp_(op) {
+  var tab = op.tab, row = op.row || {};
+  if (['Clients', 'Payments', 'Expenses'].indexOf(tab) < 0 || !row.id) throw new Error('Not allowed: ' + tab);
+  if (tab === 'Payments' && row.client) { // a client name may be given instead of an id
+    var match = read_('Clients').filter(function (c) { return c.name.toLowerCase() === String(row.client).toLowerCase(); });
+    if (match.length !== 1) throw new Error('No single client named ' + row.client);
+    row.clientId = match[0].id;
+  }
+  var old = find1_(tab, String(row.id)), out = {};
+  TABS[tab].forEach(function (h) { out[h] = row[h] !== undefined ? row[h] : old ? old[h] : ''; });
+  if (tab === 'Clients') {
+    if (!out.name || !out.nextDate) throw new Error('A client needs a name and a next mow date');
+    out.every = out.every || 1;
+    out.active = out.active || 'yes';
+  } else if (!(Number(out.amount) > 0) || !out.date) throw new Error('Needs an amount and a date');
+  out.updatedAt = Date.now();
+  write_(tab, out);
+  log_('inbox', 'upsert', tab, out.id, out);
 }
